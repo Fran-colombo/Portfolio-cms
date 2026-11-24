@@ -15,7 +15,8 @@ def book_for(rows: list[Caucion], hoy: date) -> HolidayBook:
     return load_holidays(years)
 
 
-COLOCADAS = {"vigente", "parada", "renovar", "avisada"}
+# Solo vigentes suman capital: las vencidas / para renovar quedan en historial.
+COLOCADAS = {"vigente"}
 
 
 def presentar(row: Caucion, hoy: date, book: HolidayBook) -> dict:

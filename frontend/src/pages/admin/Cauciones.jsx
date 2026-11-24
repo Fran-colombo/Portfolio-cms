@@ -716,7 +716,7 @@ export default function Cauciones() {
               </div>
             </div>
             <p className="form-hint">
-              El patrimonio suma cauciones colocadas más Otras en pesos. Los dólares se guardan en USD y se pasan a pesos con la venta del blue del momento. Las cauciones ya vencidas quedan en el historial y no se cuentan otra vez.
+              El patrimonio suma solo cauciones vigentes más Otras en pesos. Las que ya vencieron o están para renovar quedan en el historial (y su interés en cobrado), pero no vuelven a sumar capital. Los dólares se pasan a pesos con la venta del blue del momento.
             </p>
 
             <div className="caucion-ref">
