@@ -33,6 +33,11 @@ def migrate() -> None:
         if "totp_secret" not in columns:
             _add_column("users", "totp_secret", "VARCHAR(64)")
 
+    if inspector.has_table("personas"):
+        persona_cols = {col["name"] for col in inspector.get_columns("personas")}
+        if "caja" not in persona_cols:
+            _add_column("personas", "caja", "NUMERIC(18, 2) NOT NULL DEFAULT 0")
+
     if inspector.has_table("cauciones"):
         columns = {col["name"] for col in inspector.get_columns("cauciones")}
         if "persona" not in columns:
@@ -41,6 +46,20 @@ def migrate() -> None:
             _add_column("cauciones", "email", "VARCHAR(255) NOT NULL DEFAULT ''")
         if "persona_id" not in columns:
             _add_column("cauciones", "persona_id", "INTEGER")
+        if "acreditada_at" not in columns:
+            _add_column("cauciones", "acreditada_at", "DATETIME")
+            # Históricas ya vencidas: marcadas sin mover caja (el capital ya se manejó a mano).
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        """
+                        UPDATE cauciones
+                        SET acreditada_at = CURRENT_TIMESTAMP
+                        WHERE acreditada_at IS NULL
+                          AND date(fecha_inicio, '+' || dias || ' days') <= date('now', 'localtime')
+                        """
+                    )
+                )
 
     if inspector.has_table("otras_inversiones"):
         otras_cols = {col["name"] for col in inspector.get_columns("otras_inversiones")}

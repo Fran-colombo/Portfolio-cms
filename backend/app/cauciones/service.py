@@ -1,11 +1,19 @@
 """Arma la respuesta de una caución guardada y el acumulado del historial."""
 
+from __future__ import annotations
+
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy.orm import Session
+
 from app.cauciones.calc import estado, evaluar, referencia
 from app.cauciones.calendar import HolidayBook, load_holidays, years_covering
+from app.cauciones.clock import ahora_art
 from app.models.caucion import Caucion
+
+# Solo vigentes suman capital colocado; al vencer el monto+interés vuelve a caja.
+COLOCADAS = {"vigente"}
 
 
 def book_for(rows: list[Caucion], hoy: date) -> HolidayBook:
@@ -15,8 +23,22 @@ def book_for(rows: list[Caucion], hoy: date) -> HolidayBook:
     return load_holidays(years)
 
 
-# Solo vigentes suman capital: las vencidas / para renovar quedan en historial.
-COLOCADAS = {"vigente"}
+def _money(value) -> Decimal:
+    return Decimal(str(value)).quantize(Decimal("0.01"))
+
+
+def mover_caja(persona, delta) -> Decimal:
+    persona.caja = _money(Decimal(str(persona.caja or 0)) + Decimal(str(delta)))
+    return persona.caja
+
+
+def costo_otra(moneda: str, monto, dolar_precio: float | None) -> Decimal:
+    monto = _money(monto)
+    if (moneda or "ARS").upper() != "USD":
+        return monto
+    if not dolar_precio:
+        raise ValueError("No hay cotización del dólar para mover la caja")
+    return _money(monto * Decimal(str(dolar_precio)))
 
 
 def presentar(row: Caucion, hoy: date, book: HolidayBook) -> dict:
@@ -37,13 +59,39 @@ def presentar(row: Caucion, hoy: date, book: HolidayBook) -> dict:
                 row.notified_at is not None,
             ),
             "notified_at": row.notified_at,
+            "acreditada_at": row.acreditada_at,
             "created_at": row.created_at,
         }
     )
     return data
 
 
-def patrimonio(items: list[dict], otras: list[dict], dolar_precio: float | None = None) -> dict:
+def acreditar_vencidas(db: Session, rows: list[Caucion], hoy: date, book: HolidayBook) -> bool:
+    """Si una caución ya no está vigente, vuelve monto + interés a la caja una sola vez."""
+    cambio = False
+    for row in rows:
+        if row.acreditada_at is not None:
+            continue
+        data = presentar(row, hoy, book)
+        if data["estado"] in COLOCADAS:
+            continue
+        if not row.perfil:
+            continue
+        mover_caja(row.perfil, _money(row.monto) + _money(data["interes"]))
+        row.acreditada_at = ahora_art()
+        cambio = True
+    if cambio:
+        db.commit()
+    return cambio
+
+
+def patrimonio(
+    caja,
+    items: list[dict],
+    otras: list[dict],
+    dolar_precio: float | None = None,
+) -> dict:
+    disponible = round(float(caja or 0), 2)
     en_cauciones = sum(float(item["monto"]) for item in items if item.get("estado") in COLOCADAS)
     en_otras_ars = 0.0
     en_otras_usd = 0.0
@@ -55,14 +103,21 @@ def patrimonio(items: list[dict], otras: list[dict], dolar_precio: float | None 
             en_otras_ars += monto
     usd_en_pesos = round(en_otras_usd * dolar_precio, 2) if dolar_precio and en_otras_usd else 0.0
     en_otras = round(en_otras_ars + usd_en_pesos, 2)
+    total = round(disponible + en_cauciones + en_otras, 2)
     return {
+        "caja": disponible,
         "en_cauciones": round(en_cauciones, 2),
         "en_otras": en_otras,
         "en_otras_ars": round(en_otras_ars, 2),
         "en_otras_usd": round(en_otras_usd, 2),
         "usd_en_pesos": usd_en_pesos,
         "dolar_precio": dolar_precio,
-        "total": round(en_cauciones + en_otras, 2),
+        "total": total,
+        "partes": [
+            {"clave": "caja", "etiqueta": "Disponible", "monto": disponible},
+            {"clave": "cauciones", "etiqueta": "Cauciones", "monto": round(en_cauciones, 2)},
+            {"clave": "otras", "etiqueta": "Otras", "monto": en_otras},
+        ],
     }
 
 

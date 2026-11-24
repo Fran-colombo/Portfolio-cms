@@ -83,6 +83,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.caucion-ref.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .caucion-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -355,7 +359,8 @@
   .caucion-fields-roll,
   .caucion-metrics,
   .caucion-ranks,
-  .caucion-ref.cols-3 {
+  .caucion-ref.cols-3,
+  .caucion-ref.cols-4 {
     grid-template-columns: 1fr 1fr;
   }
 
@@ -371,6 +376,7 @@
   .caucion-metrics,
   .caucion-ranks,
   .caucion-ref.cols-3,
+  .caucion-ref.cols-4,
   .caucion-modal .caucion-fields {
     grid-template-columns: 1fr;
   }

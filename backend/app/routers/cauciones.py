@@ -4,15 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.cauciones.alerts import smtp_configurado
+from app.cauciones.calc import estado as estado_de
 from app.cauciones.calc import evaluar, orden_veredicto, proyectar
 from app.cauciones.calendar import load_holidays, years_covering
 from app.cauciones.clock import ahora_art
 from app.cauciones.dolar import cotizaciones, precio_valuacion
 from app.cauciones.service import (
     acumulado,
+    acreditar_vencidas,
     book_for,
     clave_persona,
     mercado,
+    mover_caja,
     patrimonio,
     presentar,
     presentar_otra,
@@ -23,6 +26,7 @@ from app.models.caucion import Caucion
 from app.models.persona import OtraInversion, Persona
 from app.models.user import User
 from app.schemas.caucion import (
+    CajaIn,
     CaucionCalcIn,
     CaucionGuardada,
     CaucionIn,
@@ -80,14 +84,29 @@ def _copiar_perfil(persona: Persona) -> None:
         row.email = persona.email or ""
 
 
+def _persona_out(row: Persona) -> dict:
+    return {
+        "id": row.id,
+        "nombre": row.nombre,
+        "email": row.email or "",
+        "caja": float(row.caja or 0),
+    }
+
+
 def _armar(db: Session) -> dict:
     hoy = _hoy()
     dolar = cotizaciones()
     precio = precio_valuacion()
     personas = db.query(Persona).order_by(Persona.nombre).all()
     rows = db.query(Caucion).order_by(Caucion.fecha_inicio.desc(), Caucion.id.desc()).all()
-    otras = db.query(OtraInversion).order_by(OtraInversion.nombre, OtraInversion.id).all()
     book = book_for(rows, hoy)
+    if acreditar_vencidas(db, rows, hoy, book):
+        for persona in personas:
+            db.refresh(persona)
+        for row in rows:
+            db.refresh(row)
+
+    otras = db.query(OtraInversion).order_by(OtraInversion.nombre, OtraInversion.id).all()
     items = [presentar(row, hoy, book) for row in rows]
     por_persona: dict[int, list] = defaultdict(list)
     for item in items:
@@ -106,9 +125,10 @@ def _armar(db: Session) -> dict:
                 "id": persona.id,
                 "nombre": persona.nombre,
                 "email": persona.email or "",
+                "caja": float(persona.caja or 0),
                 "cauciones": chunk,
                 "otras": otras_chunk,
-                "patrimonio": patrimonio(chunk, otras_chunk, precio),
+                "patrimonio": patrimonio(persona.caja, chunk, otras_chunk, precio),
                 "acumulado": acumulado(chunk, hoy),
             }
         )
@@ -146,11 +166,11 @@ def create_persona(
     _: User = Depends(get_current_admin),
 ):
     _nombre_libre(db, payload.nombre)
-    row = Persona(nombre=payload.nombre, email=str(payload.email))
+    row = Persona(nombre=payload.nombre, email=str(payload.email), caja=0)
     db.add(row)
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "nombre": row.nombre, "email": row.email}
+    return _persona_out(row)
 
 
 @router.put("/personas/{persona_id}", response_model=PersonaOut)
@@ -167,7 +187,21 @@ def update_persona(
     _copiar_perfil(row)
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "nombre": row.nombre, "email": row.email}
+    return _persona_out(row)
+
+
+@router.put("/personas/{persona_id}/caja", response_model=PersonaOut)
+def update_caja(
+    persona_id: int,
+    payload: CajaIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_admin),
+):
+    row = _get_persona(db, persona_id)
+    row.caja = payload.caja
+    db.commit()
+    db.refresh(row)
+    return _persona_out(row)
 
 
 @router.get("/personas/{persona_id}/otras", response_model=list[OtraOut])
@@ -238,6 +272,19 @@ def create_caucion(
     _: User = Depends(get_current_admin),
 ):
     persona = _get_persona(db, payload.persona_id)
+    hoy = _hoy()
+    book = load_holidays(years_covering(payload.fecha_inicio, payload.dias))
+    preview = evaluar(payload.monto, payload.tna, payload.dias, payload.fecha_inicio, book)
+    ya_vencida = estado_de(
+        preview["fecha_vencimiento"],
+        preview["fecha_renovacion"],
+        hoy,
+        False,
+    ) != "vigente"
+
+    if not ya_vencida:
+        mover_caja(persona, -payload.monto)
+
     row = Caucion(
         persona_id=persona.id,
         persona=persona.nombre,
@@ -246,12 +293,12 @@ def create_caucion(
         tna=payload.tna,
         dias=payload.dias,
         fecha_inicio=payload.fecha_inicio,
+        acreditada_at=ahora_art() if ya_vencida else None,
     )
     db.add(row)
     db.commit()
     db.refresh(row)
-    book = book_for([row], _hoy())
-    return presentar(row, _hoy(), book)
+    return presentar(row, hoy, book)
 
 
 @router.put("/{caucion_id}", response_model=CaucionGuardada)
@@ -264,6 +311,14 @@ def update_caucion(
     row = _get_caucion(db, caucion_id)
     persona = _get_persona(db, payload.persona_id)
     cambia_plazo = row.fecha_inicio != payload.fecha_inicio or row.dias != payload.dias
+    if row.acreditada_at is None:
+        if row.persona_id == persona.id:
+            mover_caja(persona, row.monto - payload.monto)
+        else:
+            anterior = _get_persona(db, row.persona_id) if row.persona_id else None
+            if anterior:
+                mover_caja(anterior, row.monto)
+            mover_caja(persona, -payload.monto)
     row.persona_id = persona.id
     row.persona = persona.nombre
     row.email = persona.email or ""
@@ -275,8 +330,13 @@ def update_caucion(
         row.notified_at = None
     db.commit()
     db.refresh(row)
-    book = book_for([row], _hoy())
-    return presentar(row, _hoy(), book)
+    hoy = _hoy()
+    book = book_for([row], hoy)
+    acreditar_vencidas(db, [row], hoy, book)
+    db.refresh(row)
+    if row.perfil:
+        db.refresh(row.perfil)
+    return presentar(row, hoy, book)
 
 
 @router.delete("/{caucion_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -286,6 +346,9 @@ def delete_caucion(
     _: User = Depends(get_current_admin),
 ):
     row = _get_caucion(db, caucion_id)
+    if row.acreditada_at is None and row.persona_id:
+        persona = _get_persona(db, row.persona_id)
+        mover_caja(persona, row.monto)
     db.delete(row)
     db.commit()
 

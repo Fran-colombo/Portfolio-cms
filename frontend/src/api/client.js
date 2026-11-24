@@ -147,6 +147,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  updateCaja: (id, payload) =>
+    request(`/api/admin/cauciones/personas/${id}/caja`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   createOtra: (personaId, payload) =>
     request(`/api/admin/cauciones/personas/${personaId}/otras`, {
       method: 'POST',

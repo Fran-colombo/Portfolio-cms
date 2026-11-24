@@ -107,10 +107,16 @@ function toPayload(form) {
   return { monto, tna, dias, fecha_inicio: form.fecha_inicio };
 }
 
-function toMoney(value, { allowZero = false } = {}) {
+function toMoney(value, { allowZero = false, allowNegative = false } = {}) {
   const monto = Number(value);
-  if (!Number.isFinite(monto) || monto < 0 || (!allowZero && monto === 0)) {
-    throw new Error(allowZero ? 'El monto no puede ser negativo' : 'El monto tiene que ser mayor a cero');
+  if (!Number.isFinite(monto)) {
+    throw new Error('Monto inválido');
+  }
+  if (!allowNegative && monto < 0) {
+    throw new Error('El monto no puede ser negativo');
+  }
+  if (!allowZero && monto === 0) {
+    throw new Error('El monto tiene que ser mayor a cero');
   }
   return monto;
 }
@@ -329,6 +335,34 @@ export default function Cauciones() {
     });
   };
 
+  const openCaja = () => {
+    if (!selected) return;
+    setDialog({
+      type: 'caja',
+      caja: String(selected.patrimonio?.caja ?? selected.caja ?? 0),
+      error: null,
+      busy: false,
+    });
+  };
+
+  const saveCaja = async (event) => {
+    event.preventDefault();
+    if (!selected) return;
+    setDialog((current) => ({ ...current, busy: true, error: null }));
+    try {
+      const caja = toMoney(dialog.caja, { allowZero: true, allowNegative: true });
+      await api.updateCaja(selected.id, { caja });
+      await load(true);
+      setDialog({
+        type: 'alert',
+        title: 'Disponible actualizado',
+        message: `La plata líquida de ${selected.nombre} quedó en ${ars(caja)}. El patrimonio suma Disponible + cauciones vigentes + Otras.`,
+      });
+    } catch (err) {
+      setDialog((current) => (current?.type === 'caja' ? { ...current, busy: false, error: err.message } : current));
+    }
+  };
+
   const askConfirm = ({ title, message, confirmLabel, run }) => {
     setDialog({ type: 'confirm', title, message, confirmLabel, run, error: null, busy: false });
   };
@@ -353,7 +387,7 @@ export default function Cauciones() {
       setDialog({
         type: 'alert',
         title: 'Perfil creado',
-        message: `${created.nombre} quedó creado. El patrimonio se arma con sus cauciones y con Otras. Los avisos salen a ${created.email}.`,
+        message: `${created.nombre} quedó creado. Cargá el Disponible y después distribuí en cauciones u Otras. Los avisos salen a ${created.email}.`,
       });
     } catch (err) {
       setDialog((current) => ({ ...current, busy: false, error: err.message }));
@@ -403,7 +437,7 @@ export default function Cauciones() {
         title: editing ? 'Cambios guardados' : 'Caución cargada',
         message: editing
           ? `La caución de ${nombre} quedó actualizada.`
-          : `Quedó guardada en ${nombre}. El aviso sale a su mail el día en que ya puede volver a colocar.`,
+          : `Quedó colocada en ${nombre}: se descontó del Disponible. Cuando venza, vuelve el capital más el interés a la caja.`,
       });
     } catch (err) {
       setDialog((current) => (current?.type === 'caucion' ? { ...current, busy: false, error: err.message } : current));
@@ -690,10 +724,22 @@ export default function Cauciones() {
               Los avisos de {selected.nombre} salen a este mail, desde mailconkreto@gmail.com.
             </p>
 
-            <div className="caucion-ref cols-3">
+            <div className="caucion-toolbar">
+              <h3>Patrimonio</h3>
+              <button type="button" className="btn btn-outline btn-sm" onClick={openCaja}>
+                Editar disponible
+              </button>
+            </div>
+            <div className="caucion-ref cols-4">
+              <div className="caucion-stat">
+                <span>Disponible</span>
+                <strong>{ars(selected.patrimonio.caja)}</strong>
+                <small>Plata líquida / sin colocar</small>
+              </div>
               <div className="caucion-stat">
                 <span>En cauciones</span>
                 <strong>{ars(selected.patrimonio.en_cauciones)}</strong>
+                <small>Solo vigentes</small>
               </div>
               <div className="caucion-stat">
                 <span>En otras</span>
@@ -711,12 +757,15 @@ export default function Cauciones() {
                 )}
               </div>
               <div className="caucion-stat">
-                <span>Patrimonio</span>
+                <span>Total</span>
                 <strong>{ars(selected.patrimonio.total)}</strong>
+                <small>Disponible + colocadas + otras</small>
               </div>
             </div>
             <p className="form-hint">
-              El patrimonio suma solo cauciones vigentes más Otras en pesos. Las que ya vencieron o están para renovar quedan en el historial (y su interés en cobrado), pero no vuelven a sumar capital. Los dólares se pasan a pesos con la venta del blue del momento.
+              Cargá el Disponible y después distribuí. Al colocar una caución se descuenta de Disponible; al vencer vuelve
+              capital + interés (ej. $3.000.000 con $5.000 de ganancia → $3.005.000 en caja). Las vencidas quedan en el
+              historial. Los dólares se pasan a pesos con la venta del blue.
             </p>
 
             <div className="caucion-ref">
@@ -780,7 +829,10 @@ export default function Cauciones() {
                         <td>
                           <Verdict name={item.veredicto} />
                         </td>
-                        <td>{ESTADO[item.estado] || item.estado}</td>
+                        <td>
+                          {ESTADO[item.estado] || item.estado}
+                          {item.acreditada_at && item.estado !== 'vigente' ? ' · En caja' : ''}
+                        </td>
                         <td>
                           <div className="admin-actions">
                             <button type="button" className="btn btn-outline btn-sm" onClick={() => openCaucion(item)}>
@@ -1037,6 +1089,37 @@ export default function Cauciones() {
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={dialog.busy}>
                 {dialog.busy ? 'Guardando...' : dialog.id ? 'Guardar cambios' : 'Guardar caución'}
+              </button>
+              <button type="button" className="btn btn-outline" onClick={closeDialog} disabled={dialog.busy}>
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {dialog?.type === 'caja' && (
+        <Modal title="Editar disponible" onClose={closeDialog}>
+          <form className="admin-form" onSubmit={saveCaja}>
+            <div className="form-group">
+              <label htmlFor="caja-monto">Plata líquida (pesos)</label>
+              <input
+                id="caja-monto"
+                type="number"
+                step="0.01"
+                value={dialog.caja}
+                onChange={(event) => setDialog((current) => ({ ...current, caja: event.target.value }))}
+                required
+              />
+            </div>
+            <p className="form-hint">
+              Acá va lo que no está colocado. Si cobrás una ganancia afuera o corregís el saldo, actualizalo. Las cauciones
+              vigentes y Otras se suman aparte al total.
+            </p>
+            {dialog.error && <p className="form-error">{dialog.error}</p>}
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={dialog.busy}>
+                {dialog.busy ? 'Guardando...' : 'Guardar disponible'}
               </button>
               <button type="button" className="btn btn-outline" onClick={closeDialog} disabled={dialog.busy}>
                 Cancelar

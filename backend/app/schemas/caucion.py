@@ -37,6 +37,11 @@ class PersonaOut(BaseModel):
     id: int
     nombre: str
     email: str
+    caja: float
+
+
+class CajaIn(BaseModel):
+    caja: Decimal = Field(ge=Decimal("-1000000000000"), le=Decimal("1000000000000"))
 
 
 class OtraIn(BaseModel):
@@ -113,6 +118,7 @@ class CaucionGuardada(ResultadoCaucion):
     email: str
     estado: str
     notified_at: datetime | None
+    acreditada_at: datetime | None
     created_at: datetime | None
 
 
@@ -125,7 +131,14 @@ class Acumulado(BaseModel):
     cantidad: int
 
 
+class PatrimonioParte(BaseModel):
+    clave: str
+    etiqueta: str
+    monto: float
+
+
 class Patrimonio(BaseModel):
+    caja: float
     en_cauciones: float
     en_otras: float
     en_otras_ars: float
@@ -133,6 +146,7 @@ class Patrimonio(BaseModel):
     usd_en_pesos: float
     dolar_precio: float | None
     total: float
+    partes: list[PatrimonioParte]
 
 
 class DolarTasa(BaseModel):
@@ -162,6 +176,7 @@ class Perfil(BaseModel):
     id: int
     nombre: str
     email: str
+    caja: float
     cauciones: list[CaucionGuardada]
     otras: list[OtraOut]
     patrimonio: Patrimonio
