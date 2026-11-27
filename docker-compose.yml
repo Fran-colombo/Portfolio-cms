@@ -14,9 +14,12 @@ services:
       - backend
     restart: unless-stopped
 
+  # Caddy NO se buildea en cada deploy: compilar xcaddy+duckdns tarda ~10 min.
+  # Primera vez (o si actualizás el plugin):
+  #   docker build -t conkreto/caddy-duckdns:2 ./caddy
   caddy:
-    build: ./caddy
     image: conkreto/caddy-duckdns:2
+    pull_policy: never
     container_name: portfolio-caddy
     dns:
       - 8.8.8.8

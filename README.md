@@ -244,10 +244,28 @@ Caddy obtains and renews the certificate via the DuckDNS API. Do not enable HTTP
 
 ### 8. Updating after changes
 
+**No uses** `docker compose up -d --build` a ciegas: eso recompila Caddy (`xcaddy` + DuckDNS) y puede tardar ~10–15 min.
+
+Deploy normal (solo backend + frontend):
+
 ```bash
-cd ~/portfolio-cms
-git pull                          # if using git
-docker compose up -d --build
+cd ~/apps/portfolio/portfolio   # o la ruta del proyecto
+git pull
+docker compose up -d --build backend frontend
+docker compose up -d caddy
+```
+
+O el script:
+
+```bash
+chmod +x scripts/deploy.sh
+./scripts/deploy.sh
+```
+
+Caddy se buildea **una sola vez** (o cuando cambie `caddy/Dockerfile`):
+
+```bash
+docker build -t conkreto/caddy-duckdns:2 ./caddy
 ```
 
 Your database in `./data/` is preserved across rebuilds.
