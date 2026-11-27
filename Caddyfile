@@ -10,3 +10,33 @@ http://fran-portfolio.duckdns.org {
 fran-portfolio.duckdns.org {
 	reverse_proxy frontend:80
 }
+
+http://conkreto-quincenas.duckdns.org {
+	handle /api* {
+		reverse_proxy quincena-api:8000
+	}
+	handle /health {
+		reverse_proxy quincena-api:8000
+	}
+	handle /uploads* {
+		reverse_proxy quincena-api:8000
+	}
+	handle {
+		reverse_proxy quincena-web:80
+	}
+}
+
+conkreto-quincenas.duckdns.org {
+	handle /api* {
+		reverse_proxy quincena-api:8000
+	}
+	handle /health {
+		reverse_proxy quincena-api:8000
+	}
+	handle /uploads* {
+		reverse_proxy quincena-api:8000
+	}
+	handle {
+		reverse_proxy quincena-web:80
+	}
+}
