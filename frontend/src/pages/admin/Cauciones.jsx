@@ -12,6 +12,8 @@ const ESTADO = {
   avisada: 'Avisada',
 };
 
+const FILTRO_VACIO = { preset: 'todo', desde: '', hasta: '', por: 'vence' };
+
 const ars = (value) =>
   new Intl.NumberFormat('es-AR', {
     style: 'currency',
@@ -59,6 +61,102 @@ const todayInput = () => {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 10);
+};
+
+const toInputDate = (value) => {
+  if (!value) return '';
+  if (value instanceof Date) {
+    const local = new Date(value.getTime() - value.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  }
+  return String(value).slice(0, 10);
+};
+
+const boundsMes = (offset = 0) => {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  const end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0);
+  return { desde: toInputDate(start), hasta: toInputDate(end) };
+};
+
+const boundsAnio = () => {
+  const y = new Date().getFullYear();
+  return { desde: `${y}-01-01`, hasta: `${y}-12-31` };
+};
+
+const filtrarCauciones = (items, filtro) => {
+  const list = items || [];
+  const { desde, hasta, por } = filtro || FILTRO_VACIO;
+  if (!desde && !hasta) return list;
+  return list.filter((item) => {
+    const ini = toInputDate(item.fecha_inicio);
+    const ven = toInputDate(item.fecha_vencimiento);
+    if (por === 'inicio') {
+      if (desde && ini < desde) return false;
+      if (hasta && ini > hasta) return false;
+      return true;
+    }
+    if (por === 'solapa') {
+      if (desde && ven < desde) return false;
+      if (hasta && ini > hasta) return false;
+      return true;
+    }
+    // Por vencimiento: el rendimiento se cobra ese día.
+    if (desde && ven < desde) return false;
+    if (hasta && ven > hasta) return false;
+    return true;
+  });
+};
+
+const acumularCauciones = (items, hoy = todayInput()) => {
+  if (!items.length) {
+    return {
+      interes_cobrado: 0,
+      interes_vigente: 0,
+      interes_total: 0,
+      tna_ponderada: 0,
+      rendimiento_capital: 0,
+      rendimiento_promedio: 0,
+      cantidad: 0,
+      desde: null,
+      hasta: null,
+    };
+  }
+  let cobrado = 0;
+  let vigente = 0;
+  let pesoTna = 0;
+  let pesoDias = 0;
+  let capital = 0;
+  let sumaRend = 0;
+  let desde = toInputDate(items[0].fecha_inicio);
+  let hasta = toInputDate(items[0].fecha_vencimiento);
+  for (const item of items) {
+    const interes = Number(item.interes) || 0;
+    if (toInputDate(item.fecha_vencimiento) <= hoy) cobrado += interes;
+    else vigente += interes;
+    const monto = Number(item.monto) || 0;
+    const dias = Number(item.dias) || 0;
+    pesoTna += monto * dias * (Number(item.tna) || 0);
+    pesoDias += monto * dias;
+    capital += monto;
+    sumaRend += Number(item.rendimiento_periodo) || 0;
+    const ini = toInputDate(item.fecha_inicio);
+    const ven = toInputDate(item.fecha_vencimiento);
+    if (ini < desde) desde = ini;
+    if (ven > hasta) hasta = ven;
+  }
+  const total = cobrado + vigente;
+  return {
+    interes_cobrado: Math.round(cobrado * 100) / 100,
+    interes_vigente: Math.round(vigente * 100) / 100,
+    interes_total: Math.round(total * 100) / 100,
+    tna_ponderada: pesoDias ? Math.round((pesoTna / pesoDias) * 100) / 100 : 0,
+    rendimiento_capital: capital ? Math.round((total / capital) * 10000) / 10000 : 0,
+    rendimiento_promedio: Math.round((sumaRend / items.length) * 10000) / 10000,
+    cantidad: items.length,
+    desde,
+    hasta,
+  };
 };
 
 const emptyCaucion = () => ({
@@ -273,6 +371,7 @@ export default function Cauciones() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState(null);
   const [photoResult, setPhotoResult] = useState(null);
+  const [rendimientoFiltro, setRendimientoFiltro] = useState(FILTRO_VACIO);
 
   const load = (silent = false) => {
     if (!silent) setLoading(true);
@@ -307,6 +406,31 @@ export default function Cauciones() {
     setEmail(selected?.email || '');
     setMailError(null);
   }, [selected?.id, selected?.email]);
+
+  useEffect(() => {
+    setRendimientoFiltro(FILTRO_VACIO);
+  }, [selected?.id]);
+
+  const caucionesFiltradas = filtrarCauciones(selected?.cauciones || [], rendimientoFiltro);
+  const acumuladoVista = acumularCauciones(caucionesFiltradas);
+
+  const aplicarPresetRendimiento = (preset) => {
+    if (preset === 'todo') {
+      setRendimientoFiltro({ ...FILTRO_VACIO, por: rendimientoFiltro.por });
+      return;
+    }
+    if (preset === 'mes') {
+      setRendimientoFiltro({ preset, por: rendimientoFiltro.por, ...boundsMes(0) });
+      return;
+    }
+    if (preset === 'mes_ant') {
+      setRendimientoFiltro({ preset, por: rendimientoFiltro.por, ...boundsMes(-1) });
+      return;
+    }
+    if (preset === 'anio') {
+      setRendimientoFiltro({ preset, por: rendimientoFiltro.por, ...boundsAnio() });
+    }
+  };
 
   const closeDialog = () => setDialog(null);
 
@@ -812,24 +936,98 @@ export default function Cauciones() {
               historial. Los dólares se pasan a pesos con la venta del blue.
             </p>
 
-            <div className="caucion-ref">
+            <div className="caucion-rendimiento-filters">
+              <div className="caucion-tabs caucion-rendimiento-presets">
+                {[
+                  ['todo', 'Todo'],
+                  ['mes', 'Este mes'],
+                  ['mes_ant', 'Mes pasado'],
+                  ['anio', 'Este año'],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`caucion-tab${rendimientoFiltro.preset === id ? ' is-active' : ''}`}
+                    onClick={() => aplicarPresetRendimiento(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="caucion-fields caucion-rendimiento-range">
+                <label>
+                  Desde
+                  <input
+                    type="date"
+                    value={rendimientoFiltro.desde}
+                    onChange={(e) =>
+                      setRendimientoFiltro((prev) => ({ ...prev, preset: 'custom', desde: e.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  Hasta
+                  <input
+                    type="date"
+                    value={rendimientoFiltro.hasta}
+                    onChange={(e) =>
+                      setRendimientoFiltro((prev) => ({ ...prev, preset: 'custom', hasta: e.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  Filtrar por
+                  <select
+                    value={rendimientoFiltro.por}
+                    onChange={(e) => setRendimientoFiltro((prev) => ({ ...prev, por: e.target.value }))}
+                  >
+                    <option value="vence">Vencimiento</option>
+                    <option value="inicio">Inicio</option>
+                    <option value="solapa">Que solape el período</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div className="caucion-ref cols-3">
               <div className="caucion-stat">
                 <span>Interés cobrado</span>
-                <strong>{ars(selected.acumulado.interes_cobrado)}</strong>
+                <strong>{ars(acumuladoVista.interes_cobrado)}</strong>
+                <small>{acumuladoVista.cantidad} caución{acumuladoVista.cantidad === 1 ? '' : 'es'} en el filtro</small>
               </div>
               <div className="caucion-stat">
                 <span>Interés vigente</span>
-                <strong>{ars(selected.acumulado.interes_vigente)}</strong>
+                <strong>{ars(acumuladoVista.interes_vigente)}</strong>
               </div>
               <div className="caucion-stat">
                 <span>TNA ponderada</span>
-                <strong>{pct(selected.acumulado.tna_ponderada)}</strong>
+                <strong>{pct(acumuladoVista.tna_ponderada)}</strong>
+                <small>Peso por monto × días</small>
               </div>
               <div className="caucion-stat">
                 <span>Rendimiento</span>
-                <strong>{pct(selected.acumulado.rendimiento_capital, 4)}</strong>
+                <strong>{pct(acumuladoVista.rendimiento_capital, 4)}</strong>
+                <small>
+                  {acumuladoVista.desde && acumuladoVista.hasta
+                    ? `Del ${fecha(acumuladoVista.desde)} al ${fecha(acumuladoVista.hasta)}`
+                    : 'Sin cauciones en el rango'}
+                </small>
+              </div>
+              <div className="caucion-stat">
+                <span>Rendimiento promedio</span>
+                <strong>{pct(acumuladoVista.rendimiento_promedio, 4)}</strong>
+                <small>Promedio simple del % de cada caución</small>
+              </div>
+              <div className="caucion-stat">
+                <span>Interés total</span>
+                <strong>{ars(acumuladoVista.interes_total)}</strong>
+                <small>Cobrado + vigente del filtro</small>
               </div>
             </div>
+            <p className="form-hint">
+              El rendimiento suma intereses del filtro sobre el capital de esas cauciones. Por defecto el período mira la
+              fecha de vencimiento (cuando cobrás). Cambiá a Inicio o Solape si querés otra lectura.
+            </p>
 
             <div className="caucion-toolbar">
               <h3>Cauciones</h3>
@@ -839,6 +1037,8 @@ export default function Cauciones() {
             </div>
             {selected.cauciones.length === 0 ? (
               <p className="empty-state">Todavía no hay cauciones de {selected.nombre}.</p>
+            ) : caucionesFiltradas.length === 0 ? (
+              <p className="empty-state">Ninguna caución entra en ese rango. Probá otro mes o “Todo”.</p>
             ) : (
               <div className="admin-table-wrap">
                 <table className="admin-table">
@@ -859,7 +1059,7 @@ export default function Cauciones() {
                     </tr>
                   </thead>
                   <tbody>
-                    {selected.cauciones.map((item) => (
+                    {caucionesFiltradas.map((item) => (
                       <tr key={item.id}>
                         <td>{fecha(item.fecha_inicio)}</td>
                         <td>{fecha(item.fecha_vencimiento)}</td>

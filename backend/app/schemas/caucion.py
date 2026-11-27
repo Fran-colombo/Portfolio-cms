@@ -128,7 +128,10 @@ class Acumulado(BaseModel):
     interes_total: float
     tna_ponderada: float
     rendimiento_capital: float
+    rendimiento_promedio: float = 0.0
     cantidad: int
+    desde: date | None = None
+    hasta: date | None = None
 
 
 class PatrimonioParte(BaseModel):

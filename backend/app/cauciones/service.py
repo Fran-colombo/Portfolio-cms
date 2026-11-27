@@ -129,7 +129,10 @@ def acumulado(items: list[dict], hoy: date) -> dict:
             "interes_total": 0.0,
             "tna_ponderada": 0.0,
             "rendimiento_capital": 0.0,
+            "rendimiento_promedio": 0.0,
             "cantidad": 0,
+            "desde": None,
+            "hasta": None,
         }
 
     cobrado = 0.0
@@ -137,6 +140,7 @@ def acumulado(items: list[dict], hoy: date) -> dict:
     peso_tna = 0.0
     peso_dias = 0.0
     capital = 0.0
+    suma_rend = 0.0
     for item in items:
         interes = float(item["interes"])
         if item["fecha_vencimiento"] <= hoy:
@@ -146,15 +150,21 @@ def acumulado(items: list[dict], hoy: date) -> dict:
         peso_tna += float(item["monto"]) * item["dias"] * float(item["tna"])
         peso_dias += float(item["monto"]) * item["dias"]
         capital += float(item["monto"])
+        suma_rend += float(item.get("rendimiento_periodo") or 0)
 
     total = cobrado + vigente
+    inicios = [item["fecha_inicio"] for item in items]
+    vencimientos = [item["fecha_vencimiento"] for item in items]
     return {
         "interes_cobrado": round(cobrado, 2),
         "interes_vigente": round(vigente, 2),
         "interes_total": round(total, 2),
         "tna_ponderada": round(peso_tna / peso_dias, 2) if peso_dias else 0.0,
         "rendimiento_capital": round(total / capital * 100, 4) if capital else 0.0,
+        "rendimiento_promedio": round(suma_rend / len(items), 4),
         "cantidad": len(items),
+        "desde": min(inicios),
+        "hasta": max(vencimientos),
     }
 
 
