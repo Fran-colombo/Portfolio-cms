@@ -1,6 +1,8 @@
 from collections import defaultdict
+from datetime import date as date_cls
+from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.cauciones.alerts import smtp_configurado
@@ -9,6 +11,7 @@ from app.cauciones.calc import evaluar, orden_veredicto, proyectar
 from app.cauciones.calendar import load_holidays, years_covering
 from app.cauciones.clock import ahora_art
 from app.cauciones.dolar import cotizaciones, precio_valuacion
+from app.cauciones.ocr import leer_opciones
 from app.cauciones.service import (
     acumulado,
     acreditar_vencidas,
@@ -31,6 +34,7 @@ from app.schemas.caucion import (
     CaucionGuardada,
     CaucionIn,
     Comparacion,
+    ComparacionFoto,
     CompararIn,
     ListaCauciones,
     OtraIn,
@@ -381,6 +385,21 @@ def proyectar_caucion(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+def _comparar_items(items: list[dict], book) -> dict:
+    mas_eficiente = sorted(
+        items,
+        key=lambda item: (orden_veredicto(item["veredicto"]), -item["tna_efectiva"], -item["interes"]),
+    )
+    mas_plata = sorted(items, key=lambda item: (-item["interes"], -item["tna_efectiva"]))
+    return {
+        "items": items,
+        "mas_eficiente": mas_eficiente,
+        "mas_plata": mas_plata,
+        "referencia": mercado(),
+        "feriados_disponibles": book.available,
+    }
+
+
 @router.post("/comparar", response_model=Comparacion)
 def comparar(
     payload: CompararIn,
@@ -394,15 +413,65 @@ def comparar(
         evaluar(item.monto, item.tna, item.dias, item.fecha_inicio, book)
         for item in payload.items
     ]
-    mas_eficiente = sorted(
-        items,
-        key=lambda item: (orden_veredicto(item["veredicto"]), -item["tna_efectiva"], -item["interes"]),
-    )
-    mas_plata = sorted(items, key=lambda item: (-item["interes"], -item["tna_efectiva"]))
+    return _comparar_items(items, book)
+
+
+@router.post("/comparar-foto", response_model=ComparacionFoto)
+async def comparar_foto(
+    foto: UploadFile = File(...),
+    monto: Decimal = Form(...),
+    fecha_inicio: date_cls | None = Form(None),
+    _: User = Depends(get_current_admin),
+):
+    if monto <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El monto tiene que ser mayor a cero")
+    content_type = (foto.content_type or "").lower()
+    if content_type and not content_type.startswith("image/"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Subí una imagen (captura de pantalla)")
+    raw = await foto.read()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La imagen vino vacía")
+    if len(raw) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La imagen pesa demasiado (máx. 12 MB)")
+
+    try:
+        opciones, _texto = leer_opciones(raw)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pude leer la captura. Probá con un recorte más claro de la tabla.",
+        ) from exc
+
+    if len(opciones) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No encontré al menos dos plazos con TNA. Recortá la tabla (Plazo + TNA) y volvé a subir.",
+        )
+
+    inicio = fecha_inicio or _hoy()
+    years: set[int] = set()
+    for opcion in opciones:
+        years.update(years_covering(inicio, opcion.dias))
+    book = load_holidays(years)
+    items = [
+        evaluar(monto, Decimal(str(opcion.tna)), opcion.dias, inicio, book)
+        for opcion in opciones
+    ]
+    # Etiqueta el resumen con el plazo leído de la foto.
+    for item, opcion in zip(items, opciones):
+        item["resumen"] = f"{opcion.etiqueta} · TNA {opcion.tna:g}% · {item['resumen']}"
+
+    base = _comparar_items(items, book)
+    ganadora = base["mas_eficiente"][0]
     return {
-        "items": items,
-        "mas_eficiente": mas_eficiente,
-        "mas_plata": mas_plata,
-        "referencia": mercado(),
-        "feriados_disponibles": book.available,
+        **base,
+        "leidas": [{"etiqueta": o.etiqueta, "dias": o.dias, "tna": o.tna} for o in opciones],
+        "ganadora": ganadora,
+        "ganadora_motivo": (
+            f"Lo más rentable según tasa efectiva y veredicto: {ganadora['dias']} días al "
+            f"{ganadora['tna']:g}% (efectiva {ganadora['tna_efectiva']:g}%). "
+            f"Interés estimado {ganadora['interes']}."
+        ),
     }

@@ -13,8 +13,9 @@ export function clearToken() {
 }
 
 async function request(path, options = {}) {
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
     ...options.headers,
   };
 
@@ -24,12 +25,14 @@ async function request(path, options = {}) {
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  const timeoutMs = options.timeoutMs || (isForm ? 60000 : 10000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const { timeoutMs: _ignored, ...fetchOptions } = options;
 
   let response;
   try {
     response = await fetch(path, {
-      ...options,
+      ...fetchOptions,
       headers,
       signal: controller.signal,
     });
@@ -185,4 +188,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
+  compararCaucionesFoto: ({ foto, monto, fecha_inicio }) => {
+    const body = new FormData();
+    body.append('foto', foto);
+    body.append('monto', String(monto));
+    if (fecha_inicio) body.append('fecha_inicio', fecha_inicio);
+    return request('/api/admin/cauciones/comparar-foto', {
+      method: 'POST',
+      body,
+      timeoutMs: 90000,
+    });
+  },
 };

@@ -264,6 +264,15 @@ export default function Cauciones() {
   const [compareResult, setCompareResult] = useState(null);
   const [compareError, setCompareError] = useState(null);
   const [comparing, setComparing] = useState(false);
+  const [photoForm, setPhotoForm] = useState(() => ({
+    monto: '',
+    fecha_inicio: todayInput(),
+    file: null,
+    fileName: '',
+  }));
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState(null);
+  const [photoResult, setPhotoResult] = useState(null);
 
   const load = (silent = false) => {
     if (!silent) setLoading(true);
@@ -585,6 +594,41 @@ export default function Cauciones() {
       setCompareError(err.message);
     } finally {
       setComparing(false);
+    }
+  };
+
+  const handleComparePhoto = async (event) => {
+    event.preventDefault();
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      if (!photoForm.file) {
+        throw new Error('Elegí una captura de la tabla de cauciones');
+      }
+      const monto = toMoney(photoForm.monto);
+      const result = await api.compararCaucionesFoto({
+        foto: photoForm.file,
+        monto,
+        fecha_inicio: photoForm.fecha_inicio || todayInput(),
+      });
+      setPhotoResult(result);
+      setCompareResult(result);
+      if (Array.isArray(result.leidas) && result.leidas.length) {
+        setRows(
+          result.leidas.map((opcion) => ({
+            ...blankRow(),
+            monto: String(monto),
+            tna: String(opcion.tna),
+            dias: String(opcion.dias),
+            fecha_inicio: photoForm.fecha_inicio || todayInput(),
+          })),
+        );
+      }
+    } catch (err) {
+      setPhotoResult(null);
+      setPhotoError(err.message);
+    } finally {
+      setPhotoBusy(false);
     }
   };
 
@@ -995,8 +1039,82 @@ export default function Cauciones() {
       <section className="caucion-section">
         <h2>Comparar</h2>
         <p className="caucion-lead">
-          Misma cuenta. No se guardan. El orden de arriba es el que más conviene por tasa y plazo; el de abajo, el que deja más pesos.
+          Subí la captura de la tabla (Plazo + TNA) y te dice cuál conviene. También podés cargar opciones a mano. No se
+          guardan.
         </p>
+
+        <form className="caucion-photo-form" onSubmit={handleComparePhoto}>
+          <div className="caucion-fields">
+            <div className="form-group">
+              <label htmlFor="foto-monto">Monto a colocar</label>
+              <input
+                id="foto-monto"
+                type="number"
+                min="0"
+                step="0.01"
+                value={photoForm.monto}
+                onChange={(event) => setPhotoForm((prev) => ({ ...prev, monto: event.target.value }))}
+                required
+              />
+            </div>
+            <div className="form-group">
+              <label htmlFor="foto-inicio">Inicio</label>
+              <input
+                id="foto-inicio"
+                type="date"
+                value={photoForm.fecha_inicio}
+                onChange={(event) => setPhotoForm((prev) => ({ ...prev, fecha_inicio: event.target.value }))}
+                required
+              />
+            </div>
+            <div className="form-group caucion-photo-file">
+              <label htmlFor="foto-tabla">Captura de la tabla</label>
+              <input
+                id="foto-tabla"
+                type="file"
+                accept="image/*"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] || null;
+                  setPhotoForm((prev) => ({
+                    ...prev,
+                    file,
+                    fileName: file ? file.name : '',
+                  }));
+                }}
+              />
+              {photoForm.fileName && <small>{photoForm.fileName}</small>}
+            </div>
+          </div>
+          <p className="form-hint">
+            Sacá captura de la pantalla de cauciones ( Balanz u otra ). Con un recorte donde se vean Plazo y TNA alcanza.
+            72hs se toma como 3 días.
+          </p>
+          {photoError && <p className="form-error">{photoError}</p>}
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary" disabled={photoBusy}>
+              {photoBusy ? 'Leyendo foto...' : 'Comparar desde foto'}
+            </button>
+          </div>
+        </form>
+
+        {photoResult?.ganadora && (
+          <div className="caucion-banner caucion-photo-winner">
+            <strong>Más rentable: {photoResult.ganadora.dias} días al {pct(photoResult.ganadora.tna)}</strong>
+            <p>{photoResult.ganadora_motivo}</p>
+            <p>
+              Veredicto <Verdict name={photoResult.ganadora.veredicto} /> · Interés {ars(photoResult.ganadora.interes)} ·
+              Efectiva {pct(photoResult.ganadora.tna_efectiva)}
+            </p>
+            {photoResult.leidas?.length > 0 && (
+              <p className="form-hint">
+                Leí {photoResult.leidas.length} opciones:{' '}
+                {photoResult.leidas.map((o) => `${o.etiqueta} ${o.tna}%`).join(' · ')}
+              </p>
+            )}
+          </div>
+        )}
+
+        <p className="caucion-lead">Si querés retocar a mano lo que leyó la foto, usá las filas de abajo.</p>
         <form onSubmit={handleCompare}>
           {rows.map((row, index) => (
             <div className="caucion-compare-row" key={row.key}>
@@ -1025,7 +1143,7 @@ export default function Cauciones() {
               Agregar
             </button>
             <button type="submit" className="btn btn-primary" disabled={comparing}>
-              {comparing ? 'Comparando...' : 'Comparar'}
+              {comparing ? 'Comparando...' : 'Comparar a mano'}
             </button>
           </div>
         </form>

@@ -235,3 +235,15 @@ class Comparacion(BaseModel):
     mas_plata: list[ResultadoCaucion]
     referencia: Referencia
     feriados_disponibles: bool
+
+
+class OpcionLeida(BaseModel):
+    etiqueta: str
+    dias: int
+    tna: float
+
+
+class ComparacionFoto(Comparacion):
+    leidas: list[OpcionLeida]
+    ganadora: ResultadoCaucion
+    ganadora_motivo: str

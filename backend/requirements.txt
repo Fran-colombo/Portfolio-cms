@@ -11,3 +11,5 @@ pyotp==2.9.0
 qrcode==7.4.2
 apscheduler==3.11.0
 tzdata==2025.2
+pillow==11.1.0
+rapidocr-onnxruntime==1.4.4
