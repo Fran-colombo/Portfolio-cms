@@ -154,8 +154,10 @@ def _ocr_texto(image_bytes: bytes) -> str:
     try:
         from rapidocr_onnxruntime import RapidOCR
     except ImportError as exc:
+        logger.exception("No se pudo importar RapidOCR")
         raise RuntimeError(
-            "Falta el lector de pantallas. Instalá rapidocr-onnxruntime en el backend."
+            "El lector de pantallas no arranca en el backend "
+            f"({exc}). Rebuild del contenedor con opencv-python-headless."
         ) from exc
 
     try:
