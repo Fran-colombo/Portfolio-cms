@@ -16,11 +16,21 @@ _PLAZO = re.compile(
 # TNA típica de caución en pesos: 5–200, con punto o coma decimal.
 _TNA = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)(?![\d.])")
 _FECHA = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+# Columna Hora de Balanz: si no la sacamos, "10:54" vuela como TNA 54%.
+_HORA = re.compile(r"\b\d{1,2}:\d{2}\b")
 _VOLUMEN = re.compile(r"\b\d{1,3}(?:\.\d{3}){2,}\b")
+# Var(%): "-2,27%" / "6,98%" — no es la TNA.
+_VAR_PCT = re.compile(r"[+\-]?\d{1,3}(?:[.,]\d{1,2})?\s*%")
+# Var en puntos: "-0,50" / "1,50" / "0,00" (suele ir después de la TNA).
+_VAR_PUNTOS = re.compile(r"(?<![\d.,])[+\-]?\d{1,2}[.,]\d{2}(?![\d.])")
 _BASURA = re.compile(
     r"colocar|tomar|var\s*\(?%?\)?|volumen|ticker|plazo|hora|tna|pesos\s*/\s*cauci[oó]n|cauci[oó]n\s*pesos",
     re.IGNORECASE,
 )
+
+# Caución pesos hoy ronda 15–40; dejamos holgura sin llegar a minutos de hora.
+_TNA_MIN = 12.0
+_TNA_MAX = 45.0
 
 
 @dataclass(frozen=True)
@@ -62,15 +72,12 @@ def parsear_opciones(texto: str) -> list[OpcionPantalla]:
         if not plazo:
             continue
         dias, etiqueta = _dias_de_plazo(plazo)
-        clave_dias = dias
-        if any(item.dias == clave_dias for item in halladas):
+        if any(item.dias == dias for item in halladas):
             continue
-        ventana = " ".join(lineas[index : index + 6])
-        ventana = _FECHA.sub(" ", ventana)
-        ventana = _VOLUMEN.sub(" ", ventana)
-        ventana = _BASURA.sub(" ", ventana)
-        # TNA después del plazo en la ventana.
-        cola = ventana[ventana.lower().find(plazo.group(0).lower()) + len(plazo.group(0)) :]
+        ventana = _limpiar_fila(" ".join(lineas[index : index + 6]))
+        # TNA después del plazo en la ventana (orden de columnas Balanz).
+        pos = ventana.lower().find(plazo.group(0).lower())
+        cola = ventana[pos + len(plazo.group(0)) :] if pos >= 0 else ventana
         tna = _mejor_tna(cola) or _mejor_tna(ventana)
         if tna is None:
             continue
@@ -80,17 +87,20 @@ def parsear_opciones(texto: str) -> list[OpcionPantalla]:
         vistos.add(clave)
         halladas.append(OpcionPantalla(etiqueta=etiqueta, dias=dias, tna=tna, bruto=ventana))
 
-    if len(halladas) >= 2:
-        return sorted(halladas, key=lambda item: item.dias)
+    # 3) Fallback: texto corrido (completa si el OCR partió mal las filas).
+    if len(halladas) < 2:
+        for opcion in _opciones_desde_texto(texto, vistos):
+            clave = (opcion.dias, round(opcion.tna, 4))
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            halladas.append(opcion)
 
-    # 3) Fallback: texto corrido.
-    return _opciones_desde_texto(texto, vistos)
+    return sorted(halladas, key=lambda item: item.dias)
 
 
 def _opcion_de_linea(linea: str) -> OpcionPantalla | None:
-    limpia = _FECHA.sub(" ", linea)
-    limpia = _VOLUMEN.sub(" ", limpia)
-    limpia = _BASURA.sub(" ", limpia)
+    limpia = _limpiar_fila(linea)
     plazo = _PLAZO.search(limpia)
     if not plazo:
         return None
@@ -106,9 +116,7 @@ def _opcion_de_linea(linea: str) -> OpcionPantalla | None:
 
 
 def _opciones_desde_texto(texto: str, ya: set[tuple[int, float]]) -> list[OpcionPantalla]:
-    limpia = _FECHA.sub(" ", texto)
-    limpia = _VOLUMEN.sub(" ", limpia)
-    limpia = _BASURA.sub(" ", limpia)
+    limpia = _limpiar_fila(texto)
     limpia = re.sub(r"[ \t]+", " ", limpia)
 
     resultados: list[OpcionPantalla] = []
@@ -137,25 +145,32 @@ def _dias_de_plazo(match: re.Match) -> tuple[int, str]:
     return dias, f"{dias} días"
 
 
+def _limpiar_fila(fragmento: str) -> str:
+    limpia = _HORA.sub(" ", fragmento)
+    limpia = _FECHA.sub(" ", limpia)
+    limpia = _VOLUMEN.sub(" ", limpia)
+    limpia = _VAR_PCT.sub(" ", limpia)
+    limpia = _VAR_PUNTOS.sub(" ", limpia)
+    limpia = _BASURA.sub(" ", limpia)
+    return limpia
+
+
 def _mejor_tna(fragmento: str) -> float | None:
-    """Elige TNA entre candidatos; evita tomar Var% chica si también está la TNA real."""
-    candidatos: list[float] = []
-    for match in _TNA.finditer(fragmento):
+    """Primera TNA en banda razonable (orden de columna), sin minutos de Hora ni Var%."""
+    limpia = _limpiar_fila(fragmento)
+    for match in _TNA.finditer(limpia):
+        # No tomar el número del plazo ("12 días" / "72 hs").
+        cola = limpia[match.end() : match.end() + 10].lstrip()
+        if re.match(r"(?:d[ií]as?|hs)\b", cola, re.IGNORECASE):
+            continue
         raw = match.group(1).replace(",", ".")
         try:
             valor = float(raw)
         except ValueError:
             continue
-        # Filtra porcentajes basura (0,00) y números de fecha/volumen residuales.
-        if 5.0 <= valor <= 200.0:
-            candidatos.append(valor)
-    if not candidatos:
-        return None
-    # Banda típica caución pesos: si hay varias, preferí la más alta (TNA > Var).
-    serios = [valor for valor in candidatos if valor >= 15.0]
-    if serios:
-        return max(serios)
-    return candidatos[0]
+        if _TNA_MIN <= valor <= _TNA_MAX:
+            return valor
+    return None
 
 
 def _ocr_texto(image_bytes: bytes) -> str:
