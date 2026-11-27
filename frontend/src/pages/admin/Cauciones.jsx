@@ -1099,11 +1099,17 @@ export default function Cauciones() {
 
         {photoResult?.ganadora && (
           <div className="caucion-banner caucion-photo-winner">
-            <strong>Más rentable: {photoResult.ganadora.dias} días al {pct(photoResult.ganadora.tna)}</strong>
+            <strong>
+              Sugerida: {photoResult.ganadora.dias} días al {pct(photoResult.ganadora.tna)}
+            </strong>
             <p>{photoResult.ganadora_motivo}</p>
             <p>
               Veredicto <Verdict name={photoResult.ganadora.veredicto} /> · Interés {ars(photoResult.ganadora.interes)} ·
               Efectiva {pct(photoResult.ganadora.tna_efectiva)}
+            </p>
+            <p className="form-hint">
+              La efectiva es la TNA ajustada por días parados (finde/feriado hasta poder renovar). Si no hay parada,
+              coincide con la TNA pactada. No es otra tasa del broker.
             </p>
             {photoResult.leidas?.length > 0 && (
               <p className="form-hint">

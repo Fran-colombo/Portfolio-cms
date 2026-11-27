@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.cauciones.alerts import smtp_configurado
 from app.cauciones.calc import estado as estado_de
-from app.cauciones.calc import evaluar, orden_veredicto, proyectar
+from app.cauciones.calc import clave_mas_eficiente, evaluar, proyectar
 from app.cauciones.calendar import load_holidays, years_covering
 from app.cauciones.clock import ahora_art
 from app.cauciones.dolar import cotizaciones, precio_valuacion
@@ -386,10 +386,7 @@ def proyectar_caucion(
 
 
 def _comparar_items(items: list[dict], book) -> dict:
-    mas_eficiente = sorted(
-        items,
-        key=lambda item: (orden_veredicto(item["veredicto"]), -item["tna_efectiva"], -item["interes"]),
-    )
+    mas_eficiente = sorted(items, key=clave_mas_eficiente)
     mas_plata = sorted(items, key=lambda item: (-item["interes"], -item["tna_efectiva"]))
     return {
         "items": items,
@@ -398,6 +395,20 @@ def _comparar_items(items: list[dict], book) -> dict:
         "referencia": mercado(),
         "feriados_disponibles": book.available,
     }
+
+
+def _motivo_ganadora(ganadora: dict) -> str:
+    etiqueta = f"{ganadora['dias']} días al {ganadora['tna']:g}%"
+    efectiva = f"efectiva {ganadora['tna_efectiva']:g}%"
+    interes = f"Interés estimado {ganadora['interes']}."
+    if ganadora["veredicto"] in ("No conviene", "Poco premio"):
+        return (
+            f"Ninguna paga un buen premio. Mejor la más corta: {etiqueta} ({efectiva}) "
+            f"y renovar en la próxima rueda. {interes}"
+        )
+    return (
+        f"Lo más rentable según tasa efectiva y veredicto: {etiqueta} ({efectiva}). {interes}"
+    )
 
 
 @router.post("/comparar", response_model=Comparacion)
@@ -469,9 +480,5 @@ async def comparar_foto(
         **base,
         "leidas": [{"etiqueta": o.etiqueta, "dias": o.dias, "tna": o.tna} for o in opciones],
         "ganadora": ganadora,
-        "ganadora_motivo": (
-            f"Lo más rentable según tasa efectiva y veredicto: {ganadora['dias']} días al "
-            f"{ganadora['tna']:g}% (efectiva {ganadora['tna_efectiva']:g}%). "
-            f"Interés estimado {ganadora['interes']}."
-        ),
+        "ganadora_motivo": _motivo_ganadora(ganadora),
     }

@@ -71,7 +71,7 @@ def parsear_opciones(texto: str) -> list[OpcionPantalla]:
         ventana = _BASURA.sub(" ", ventana)
         # TNA después del plazo en la ventana.
         cola = ventana[ventana.lower().find(plazo.group(0).lower()) + len(plazo.group(0)) :]
-        tna = _primera_tna(cola) or _primera_tna(ventana)
+        tna = _mejor_tna(cola) or _mejor_tna(ventana)
         if tna is None:
             continue
         clave = (dias, round(tna, 4))
@@ -96,10 +96,10 @@ def _opcion_de_linea(linea: str) -> OpcionPantalla | None:
         return None
     dias, etiqueta = _dias_de_plazo(plazo)
     cola = limpia[plazo.end() :]
-    tna = _primera_tna(cola)
+    tna = _mejor_tna(cola)
     if tna is None:
         # A veces la TNA queda antes del plazo por columnas revueltas.
-        tna = _primera_tna(limpia[: plazo.start()])
+        tna = _mejor_tna(limpia[: plazo.start()])
     if tna is None:
         return None
     return OpcionPantalla(etiqueta=etiqueta, dias=dias, tna=tna, bruto=linea)
@@ -115,7 +115,7 @@ def _opciones_desde_texto(texto: str, ya: set[tuple[int, float]]) -> list[Opcion
     for match in _PLAZO.finditer(limpia):
         dias, etiqueta = _dias_de_plazo(match)
         ventana = limpia[match.end() : match.end() + 40]
-        tna = _primera_tna(ventana)
+        tna = _mejor_tna(ventana)
         if tna is None:
             continue
         clave = (dias, round(tna, 4))
@@ -137,7 +137,9 @@ def _dias_de_plazo(match: re.Match) -> tuple[int, str]:
     return dias, f"{dias} días"
 
 
-def _primera_tna(fragmento: str) -> float | None:
+def _mejor_tna(fragmento: str) -> float | None:
+    """Elige TNA entre candidatos; evita tomar Var% chica si también está la TNA real."""
+    candidatos: list[float] = []
     for match in _TNA.finditer(fragmento):
         raw = match.group(1).replace(",", ".")
         try:
@@ -146,8 +148,14 @@ def _primera_tna(fragmento: str) -> float | None:
             continue
         # Filtra porcentajes basura (0,00) y números de fecha/volumen residuales.
         if 5.0 <= valor <= 200.0:
-            return valor
-    return None
+            candidatos.append(valor)
+    if not candidatos:
+        return None
+    # Banda típica caución pesos: si hay varias, preferí la más alta (TNA > Var).
+    serios = [valor for valor in candidatos if valor >= 15.0]
+    if serios:
+        return max(serios)
+    return candidatos[0]
 
 
 def _ocr_texto(image_bytes: bytes) -> str:

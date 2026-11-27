@@ -221,6 +221,16 @@ def orden_veredicto(nombre: str) -> int:
     return VERDICT_ORDER[nombre]
 
 
+def clave_mas_eficiente(item: dict) -> tuple:
+    """Orden de comparación: veredicto → efectiva → (si tasa floja) plazo corto."""
+    orden = orden_veredicto(item["veredicto"])
+    efectiva = -float(item["tna_efectiva"])
+    # Sin premio de mercado: no inmovilizar; holdear corto y reinvertir.
+    if item["veredicto"] in ("No conviene", "Poco premio"):
+        return (orden, efectiva, int(item["dias"]), -float(item["interes"]))
+    return (orden, efectiva, -float(item["interes"]), int(item["dias"]))
+
+
 def estado(fecha_vencimiento: date, fecha_renovacion: date, hoy: date, avisada: bool) -> str:
     if hoy < fecha_vencimiento:
         return "vigente"
