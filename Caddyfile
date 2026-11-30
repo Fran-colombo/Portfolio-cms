@@ -3,11 +3,20 @@
 	auto_https disable_redirects
 }
 
+# Dominio viejo → directorio principal (puerto público 10053 → 443 del contenedor).
 http://fran-portfolio.duckdns.org {
-	reverse_proxy frontend:80
+	redir https://directorioconkreto.duckdns.org:10053{uri} permanent
 }
 
 fran-portfolio.duckdns.org {
+	redir https://directorioconkreto.duckdns.org:10053{uri} permanent
+}
+
+http://directorioconkreto.duckdns.org {
+	reverse_proxy frontend:80
+}
+
+directorioconkreto.duckdns.org {
 	reverse_proxy frontend:80
 }
 
